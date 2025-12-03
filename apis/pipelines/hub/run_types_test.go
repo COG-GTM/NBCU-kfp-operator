@@ -3,11 +3,14 @@
 package v1beta1
 
 import (
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/sky-uk/kfp-operator/apis"
 	"github.com/sky-uk/kfp-operator/apis/pipelines"
 	"github.com/sky-uk/kfp-operator/pkg/common"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 var _ = Context("Run", func() {
@@ -343,6 +346,105 @@ var _ = Context("RunSpec", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(namedValues).To(ConsistOf(expectedNamedValue))
 			Expect(unresolvedOptionalParameters).To(BeEmpty())
+		})
+	})
+})
+
+var _ = Context("RetryPolicy", func() {
+	Describe("ShouldRetry", func() {
+		Specify("nil RetryPolicy should return false", func() {
+			var rp *RetryPolicy
+			Expect(rp.ShouldRetry(0)).To(BeFalse())
+			Expect(rp.ShouldRetry(1)).To(BeFalse())
+		})
+
+		Specify("zero MaxRetries should return false", func() {
+			rp := &RetryPolicy{MaxRetries: 0}
+			Expect(rp.ShouldRetry(0)).To(BeFalse())
+		})
+
+		Specify("should return true when retryCount is less than MaxRetries", func() {
+			rp := &RetryPolicy{MaxRetries: 3}
+			Expect(rp.ShouldRetry(0)).To(BeTrue())
+			Expect(rp.ShouldRetry(1)).To(BeTrue())
+			Expect(rp.ShouldRetry(2)).To(BeTrue())
+		})
+
+		Specify("should return false when retryCount equals MaxRetries", func() {
+			rp := &RetryPolicy{MaxRetries: 3}
+			Expect(rp.ShouldRetry(3)).To(BeFalse())
+		})
+
+		Specify("should return false when retryCount exceeds MaxRetries", func() {
+			rp := &RetryPolicy{MaxRetries: 3}
+			Expect(rp.ShouldRetry(4)).To(BeFalse())
+			Expect(rp.ShouldRetry(10)).To(BeFalse())
+		})
+	})
+
+	Describe("GetRetryDelay", func() {
+		Specify("nil RetryPolicy should return zero duration", func() {
+			var rp *RetryPolicy
+			Expect(rp.GetRetryDelay()).To(Equal(metav1.Duration{}))
+		})
+
+		Specify("nil RetryDelay should return zero duration", func() {
+			rp := &RetryPolicy{MaxRetries: 3}
+			Expect(rp.GetRetryDelay()).To(Equal(metav1.Duration{}))
+		})
+
+		Specify("should return the configured RetryDelay", func() {
+			expectedDelay := metav1.Duration{Duration: 30 * time.Second}
+			rp := &RetryPolicy{
+				MaxRetries: 3,
+				RetryDelay: &expectedDelay,
+			}
+			Expect(rp.GetRetryDelay()).To(Equal(expectedDelay))
+		})
+
+		Specify("should handle various delay durations", func() {
+			delays := []time.Duration{
+				1 * time.Second,
+				5 * time.Minute,
+				1 * time.Hour,
+			}
+			for _, d := range delays {
+				expectedDelay := metav1.Duration{Duration: d}
+				rp := &RetryPolicy{
+					MaxRetries: 1,
+					RetryDelay: &expectedDelay,
+				}
+				Expect(rp.GetRetryDelay().Duration).To(Equal(d))
+			}
+		})
+	})
+
+	Describe("HasRetryPolicy", func() {
+		Specify("nil RetryPolicy should return false", func() {
+			var rp *RetryPolicy
+			Expect(rp.HasRetryPolicy()).To(BeFalse())
+		})
+
+		Specify("zero MaxRetries should return false", func() {
+			rp := &RetryPolicy{MaxRetries: 0}
+			Expect(rp.HasRetryPolicy()).To(BeFalse())
+		})
+
+		Specify("positive MaxRetries should return true", func() {
+			rp := &RetryPolicy{MaxRetries: 1}
+			Expect(rp.HasRetryPolicy()).To(BeTrue())
+
+			rp = &RetryPolicy{MaxRetries: 5}
+			Expect(rp.HasRetryPolicy()).To(BeTrue())
+		})
+
+		Specify("should return true regardless of RetryDelay", func() {
+			delay := metav1.Duration{Duration: 30 * time.Second}
+			rp := &RetryPolicy{
+				MaxRetries: 1,
+				RetryDelay: &delay,
+			}
+			Expect(rp.HasRetryPolicy()).To(BeTrue())
 		})
 	})
 })

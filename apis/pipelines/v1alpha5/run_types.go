@@ -26,6 +26,42 @@ type ValueFrom struct {
 	RunConfigurationRef RunConfigurationRef `json:"runConfigurationRef"`
 }
 
+// RetryPolicy defines the retry behavior for failed pipeline runs.
+// +kubebuilder:object:generate=true
+type RetryPolicy struct {
+	// MaxRetries is the maximum number of retry attempts for a failed run.
+	// A value of 0 means no retries will be attempted.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:default=0
+	// +optional
+	MaxRetries int32 `json:"maxRetries,omitempty"`
+	// RetryDelay is the duration to wait before retrying a failed run.
+	// If not specified, retries will be attempted immediately.
+	// +optional
+	RetryDelay *metav1.Duration `json:"retryDelay,omitempty"`
+}
+
+// ShouldRetry returns true if a retry should be attempted based on the current retry count.
+func (rp *RetryPolicy) ShouldRetry(currentRetryCount int32) bool {
+	if rp == nil {
+		return false
+	}
+	return currentRetryCount < rp.MaxRetries
+}
+
+// GetRetryDelay returns the retry delay duration, or 0 if not specified.
+func (rp *RetryPolicy) GetRetryDelay() metav1.Duration {
+	if rp == nil || rp.RetryDelay == nil {
+		return metav1.Duration{}
+	}
+	return *rp.RetryDelay
+}
+
+// HasRetryPolicy returns true if a retry policy is configured with at least one retry.
+func (rp *RetryPolicy) HasRetryPolicy() bool {
+	return rp != nil && rp.MaxRetries > 0
+}
+
 type RunSpec struct {
 	Pipeline          PipelineIdentifier `json:"pipeline,omitempty"`
 	ExperimentName    string             `json:"experimentName,omitempty"`
@@ -35,6 +71,9 @@ type RunSpec struct {
 	// +optional
 	Parameters []RuntimeParameter `json:"parameters,omitempty"`
 	Artifacts  []OutputArtifact   `json:"artifacts,omitempty"`
+	// RetryPolicy defines the retry behavior for failed runs.
+	// +optional
+	RetryPolicy *RetryPolicy `json:"retryPolicy,omitempty"`
 }
 
 func (runSpec *RunSpec) ResolveRuntimeParameters(dependencies Dependencies) ([]apis.NamedValue, error) {
@@ -159,6 +198,9 @@ type RunStatus struct {
 	Dependencies            Dependencies    `json:"dependencies,omitempty"`
 	CompletionState         CompletionState `json:"completionState,omitempty"`
 	MarkedCompletedAt       *metav1.Time    `json:"markedCompletedAt,omitempty"`
+	// RetryCount tracks the number of retry attempts that have been made for this run.
+	// +optional
+	RetryCount int32 `json:"retryCount,omitempty"`
 }
 
 //+kubebuilder:object:root=true

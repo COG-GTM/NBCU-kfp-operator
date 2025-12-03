@@ -93,6 +93,24 @@ spec:
                   pipeline:
                     pattern: ^[\w\-]+(?::[\w\-_.]+)?$
                     type: string
+                  retryPolicy:
+                    description: RetryPolicy defines the retry behavior for failed
+                      runs.
+                    properties:
+                      maxRetries:
+                        default: 0
+                        description: |-
+                          MaxRetries is the maximum number of retry attempts for a failed run.
+                          A value of 0 means no retries will be attempted.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      retryDelay:
+                        description: |-
+                          RetryDelay is the duration to wait before retrying a failed run.
+                          If not specified, retries will be attempted immediately.
+                        type: string
+                    type: object
                   runtimeParameters:
                     items:
                       properties:
@@ -620,6 +638,24 @@ spec:
                   provider:
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
+                  retryPolicy:
+                    description: RetryPolicy defines the retry behavior for failed
+                      runs.
+                    properties:
+                      maxRetries:
+                        default: 0
+                        description: |-
+                          MaxRetries is the maximum number of retry attempts for a failed run.
+                          A value of 0 means no retries will be attempted.
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      retryDelay:
+                        description: |-
+                          RetryDelay is the duration to wait before retrying a failed run.
+                          If not specified, retries will be attempted immediately.
+                        type: string
+                    type: object
                   runtimeParameters:
                     description: 'Deprecated: Needed for conversion only'
                     items:
