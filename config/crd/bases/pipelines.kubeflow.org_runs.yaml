@@ -530,6 +530,32 @@ spec:
               provider:
                 pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                 type: string
+              retryPolicy:
+                description: RetryPolicy defines the retry behavior for failed runs
+                properties:
+                  backoffStrategy:
+                    description: 'BackoffStrategy is the strategy for calculating
+                      delay between retries (default: exponential)'
+                    enum:
+                    - exponential
+                    - linear
+                    type: string
+                  initialBackoff:
+                    description: 'InitialBackoff is the initial delay before first
+                      retry (default: 10s)'
+                    type: string
+                  maxBackoff:
+                    description: 'MaxBackoff is the maximum delay between retries
+                      (default: 5m)'
+                    type: string
+                  maxRetries:
+                    description: 'MaxRetries is the maximum number of retry attempts
+                      (default: 0, meaning no retries)'
+                    format: int32
+                    maximum: 10
+                    minimum: 0
+                    type: integer
+                type: object
               runtimeParameters:
                 description: 'Deprecated: Needed for conversion only'
                 items:
@@ -661,6 +687,28 @@ spec:
                     type: string
                   name:
                     type: string
+                type: object
+              retryStatus:
+                description: RetryStatus tracks the retry state of the run
+                properties:
+                  lastFailureMessage:
+                    description: LastFailureMessage is the error message from the
+                      last failed attempt
+                    type: string
+                  lastRetryTime:
+                    description: LastRetryTime is the timestamp of the last retry
+                      attempt
+                    format: date-time
+                    type: string
+                  nextRetryTime:
+                    description: NextRetryTime is the calculated time for the next
+                      retry attempt
+                    format: date-time
+                    type: string
+                  retryCount:
+                    description: RetryCount is the current number of retry attempts
+                    format: int32
+                    type: integer
                 type: object
               version:
                 type: string

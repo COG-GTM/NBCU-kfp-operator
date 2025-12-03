@@ -85,6 +85,14 @@ func (r *RunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 		return result, err
 	}
 
+	retryResult, shouldReturn, err := r.handleRetry(ctx, run)
+	if err != nil {
+		return retryResult, err
+	}
+	if shouldReturn {
+		return retryResult, nil
+	}
+
 	provider, err := r.LoadProvider(ctx, run.Spec.Provider)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -151,6 +159,80 @@ func (r *RunReconciler) handleCompletion(ctx context.Context, run *pipelineshub.
 	}
 
 	return ctrl.Result{RequeueAfter: time.Until(ttlExpiry)}, nil
+}
+
+func (r *RunReconciler) handleRetry(ctx context.Context, run *pipelineshub.Run) (ctrl.Result, bool, error) {
+	logger := log.FromContext(ctx)
+
+	currentState := run.Status.Conditions.GetSyncStateFromReason()
+	if currentState != apis.Failed && currentState != apis.Retrying {
+		return ctrl.Result{}, false, nil
+	}
+
+	retryPolicy := run.Spec.RetryPolicy
+	if retryPolicy == nil || retryPolicy.MaxRetries <= 0 {
+		return ctrl.Result{}, false, nil
+	}
+
+	retryStatus := run.Status.RetryStatus
+	if retryStatus == nil {
+		retryStatus = &pipelineshub.RetryStatus{}
+	}
+
+	if !retryPolicy.ShouldRetry(retryStatus.RetryCount) {
+		logger.V(2).Info("max retries reached, not retrying", "retryCount", retryStatus.RetryCount, "maxRetries", retryPolicy.MaxRetries)
+		return ctrl.Result{}, false, nil
+	}
+
+	now := time.Now()
+
+	if currentState == apis.Failed {
+		failureMessage := run.Status.Conditions.SynchronizationSucceeded().Message
+		backoff := retryPolicy.CalculateBackoff(retryStatus.RetryCount)
+		nextRetryTime := metav1.NewTime(now.Add(backoff))
+
+		retryStatus.LastFailureMessage = failureMessage
+		retryStatus.NextRetryTime = &nextRetryTime
+		run.Status.RetryStatus = retryStatus
+
+		run.Status.Conditions = run.Status.Conditions.SetReasonForSyncState(apis.Retrying)
+
+		if err := r.EC.Client.Status().Update(ctx, run); err != nil {
+			return ctrl.Result{}, false, err
+		}
+
+		logger.Info("run failed, scheduling retry", "retryCount", retryStatus.RetryCount, "nextRetryTime", nextRetryTime, "backoff", backoff)
+		r.EC.Recorder.Eventf(run, EventTypes.Normal, "Retrying", "Scheduling retry %d/%d in %s", retryStatus.RetryCount+1, retryPolicy.MaxRetries, backoff)
+
+		return ctrl.Result{RequeueAfter: backoff}, true, nil
+	}
+
+	if currentState == apis.Retrying {
+		if retryStatus.NextRetryTime != nil && now.Before(retryStatus.NextRetryTime.Time) {
+			requeueAfter := time.Until(retryStatus.NextRetryTime.Time)
+			logger.V(2).Info("waiting for retry time", "nextRetryTime", retryStatus.NextRetryTime, "requeueAfter", requeueAfter)
+			return ctrl.Result{RequeueAfter: requeueAfter}, true, nil
+		}
+
+		retryStatus.RetryCount++
+		nowTime := metav1.NewTime(now)
+		retryStatus.LastRetryTime = &nowTime
+		retryStatus.NextRetryTime = nil
+		run.Status.RetryStatus = retryStatus
+
+		run.Status.Conditions = run.Status.Conditions.SetReasonForSyncState(apis.Creating)
+
+		if err := r.EC.Client.Status().Update(ctx, run); err != nil {
+			return ctrl.Result{}, false, err
+		}
+
+		logger.Info("executing retry", "retryCount", retryStatus.RetryCount)
+		r.EC.Recorder.Eventf(run, EventTypes.Normal, "Retrying", "Executing retry %d/%d", retryStatus.RetryCount, retryPolicy.MaxRetries)
+
+		return ctrl.Result{Requeue: true}, true, nil
+	}
+
+	return ctrl.Result{}, false, nil
 }
 
 func (r *RunReconciler) markCompletedIfCompleted(ctx context.Context, run *pipelineshub.Run) error {

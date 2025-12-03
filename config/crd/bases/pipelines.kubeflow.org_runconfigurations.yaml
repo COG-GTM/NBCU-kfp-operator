@@ -620,6 +620,33 @@ spec:
                   provider:
                     pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                     type: string
+                  retryPolicy:
+                    description: RetryPolicy defines the retry behavior for failed
+                      runs
+                    properties:
+                      backoffStrategy:
+                        description: 'BackoffStrategy is the strategy for calculating
+                          delay between retries (default: exponential)'
+                        enum:
+                        - exponential
+                        - linear
+                        type: string
+                      initialBackoff:
+                        description: 'InitialBackoff is the initial delay before first
+                          retry (default: 10s)'
+                        type: string
+                      maxBackoff:
+                        description: 'MaxBackoff is the maximum delay between retries
+                          (default: 5m)'
+                        type: string
+                      maxRetries:
+                        description: 'MaxRetries is the maximum number of retry attempts
+                          (default: 0, meaning no retries)'
+                        format: int32
+                        maximum: 10
+                        minimum: 0
+                        type: integer
+                    type: object
                   runtimeParameters:
                     description: 'Deprecated: Needed for conversion only'
                     items:
