@@ -135,6 +135,13 @@ func (r *RunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.R
 }
 
 func (r *RunReconciler) handleCompletion(ctx context.Context, run *pipelineshub.Run) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+
+	// Check if a retry should be attempted for a failed run
+	if result, shouldReturn, err := r.handleRetry(ctx, run); shouldReturn {
+		return result, err
+	}
+
 	if err := r.markCompletedIfCompleted(ctx, run); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -150,7 +157,76 @@ func (r *RunReconciler) handleCompletion(ctx context.Context, run *pipelineshub.
 		return ctrl.Result{}, err
 	}
 
+	logger.V(3).Info("scheduling requeue for TTL expiry", "ttlExpiry", ttlExpiry)
 	return ctrl.Result{RequeueAfter: time.Until(ttlExpiry)}, nil
+}
+
+// handleRetry checks if a failed run should be retried based on its retry policy.
+// Returns (result, shouldReturn, error) where shouldReturn indicates if the caller should return immediately.
+func (r *RunReconciler) handleRetry(ctx context.Context, run *pipelineshub.Run) (ctrl.Result, bool, error) {
+	logger := log.FromContext(ctx)
+
+	// Only handle retries for failed runs that haven't been marked as completed yet
+	if run.Status.CompletionState != pipelineshub.CompletionStates.Failed || run.Status.MarkedCompletedAt != nil {
+		return ctrl.Result{}, false, nil
+	}
+
+	// Check if retry policy allows retries
+	if !run.Spec.RetryPolicy.ShouldRetry(run.Status.RetryCount) {
+		logger.V(2).Info("no more retries available",
+			"retryCount", run.Status.RetryCount,
+			"maxRetries", run.Spec.RetryPolicy.MaxRetries)
+		return ctrl.Result{}, false, nil
+	}
+
+	// Check if we need to wait for retry delay
+	retryDelay := run.Spec.RetryPolicy.GetRetryDelay()
+	if retryDelay.Duration > 0 {
+		// Calculate when the retry should happen based on when the run failed
+		// We use the last transition time of the sync condition as the failure time
+		syncCondition := run.Status.Conditions.SynchronizationSucceeded()
+		if !syncCondition.LastTransitionTime.IsZero() {
+			retryTime := syncCondition.LastTransitionTime.Time.Add(retryDelay.Duration)
+			if time.Now().Before(retryTime) {
+				logger.V(2).Info("waiting for retry delay",
+					"retryTime", retryTime,
+					"retryDelay", retryDelay.Duration)
+				return ctrl.Result{RequeueAfter: time.Until(retryTime)}, true, nil
+			}
+		}
+	}
+
+	// Perform the retry by resetting the run state
+	logger.Info("retrying failed run",
+		"retryCount", run.Status.RetryCount+1,
+		"maxRetries", run.Spec.RetryPolicy.MaxRetries)
+
+	// Increment retry count and reset completion state
+	run.Status.RetryCount++
+	run.Status.CompletionState = ""
+
+	// Reset the synchronization state to trigger a new run
+	run.Status.Conditions = run.Status.Conditions.SetReasonForSyncState(apis.Unknown)
+
+	// Clear the provider ID to force recreation
+	run.Status.Provider.Id = ""
+
+	if err := r.EC.Client.Status().Update(ctx, run); err != nil {
+		logger.Error(err, "failed to update run status for retry")
+		return ctrl.Result{}, true, err
+	}
+
+	r.EC.Recorder.Eventf(
+		run,
+		EventTypes.Normal,
+		"Retrying",
+		"Retrying failed run (attempt %d of %d)",
+		run.Status.RetryCount,
+		run.Spec.RetryPolicy.MaxRetries,
+	)
+
+	// Requeue immediately to process the retry
+	return ctrl.Result{Requeue: true}, true, nil
 }
 
 func (r *RunReconciler) markCompletedIfCompleted(ctx context.Context, run *pipelineshub.Run) error {
