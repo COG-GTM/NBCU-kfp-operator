@@ -89,6 +89,7 @@ const (
 	Deleting  SynchronizationState = "Deleting"
 	Deleted   SynchronizationState = "Deleted"
 	Failed    SynchronizationState = "Failed"
+	Retrying  SynchronizationState = "Retrying"
 	Unknown   SynchronizationState = "Unknown"
 )
 
@@ -99,6 +100,7 @@ var validStates = map[string]SynchronizationState{
 	strings.ToLower(string(Deleting)):  Deleting,
 	strings.ToLower(string(Deleted)):   Deleted,
 	strings.ToLower(string(Failed)):    Failed,
+	strings.ToLower(string(Retrying)):  Retrying,
 }
 
 func SynchronisationState(s string) SynchronizationState {

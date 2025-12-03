@@ -3,6 +3,7 @@ package v1beta1
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/sky-uk/kfp-operator/apis"
@@ -28,6 +29,93 @@ type ValueFrom struct {
 	RunConfigurationRef RunConfigurationRef `json:"runConfigurationRef"`
 }
 
+// BackoffStrategy defines the strategy for calculating delay between retries
+// +kubebuilder:validation:Enum=exponential;linear
+type BackoffStrategy string
+
+const (
+	BackoffStrategyExponential BackoffStrategy = "exponential"
+	BackoffStrategyLinear      BackoffStrategy = "linear"
+)
+
+// RetryPolicy defines the retry behavior for failed runs
+// +kubebuilder:object:generate=true
+type RetryPolicy struct {
+	// MaxRetries is the maximum number of retry attempts (default: 0, meaning no retries)
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=10
+	// +optional
+	MaxRetries int32 `json:"maxRetries,omitempty"`
+	// BackoffStrategy is the strategy for calculating delay between retries (default: exponential)
+	// +optional
+	BackoffStrategy BackoffStrategy `json:"backoffStrategy,omitempty"`
+	// InitialBackoff is the initial delay before first retry (default: 10s)
+	// +optional
+	InitialBackoff *metav1.Duration `json:"initialBackoff,omitempty"`
+	// MaxBackoff is the maximum delay between retries (default: 5m)
+	// +optional
+	MaxBackoff *metav1.Duration `json:"maxBackoff,omitempty"`
+}
+
+const (
+	DefaultInitialBackoff = 10 * time.Second
+	DefaultMaxBackoff     = 5 * time.Minute
+)
+
+func (rp *RetryPolicy) GetInitialBackoff() time.Duration {
+	if rp == nil || rp.InitialBackoff == nil {
+		return DefaultInitialBackoff
+	}
+	return rp.InitialBackoff.Duration
+}
+
+func (rp *RetryPolicy) GetMaxBackoff() time.Duration {
+	if rp == nil || rp.MaxBackoff == nil {
+		return DefaultMaxBackoff
+	}
+	return rp.MaxBackoff.Duration
+}
+
+func (rp *RetryPolicy) GetBackoffStrategy() BackoffStrategy {
+	if rp == nil || rp.BackoffStrategy == "" {
+		return BackoffStrategyExponential
+	}
+	return rp.BackoffStrategy
+}
+
+func (rp *RetryPolicy) CalculateBackoff(retryCount int32) time.Duration {
+	if rp == nil {
+		return DefaultInitialBackoff
+	}
+
+	initialBackoff := rp.GetInitialBackoff()
+	maxBackoff := rp.GetMaxBackoff()
+	strategy := rp.GetBackoffStrategy()
+
+	var backoff time.Duration
+	switch strategy {
+	case BackoffStrategyLinear:
+		backoff = initialBackoff * time.Duration(retryCount+1)
+	case BackoffStrategyExponential:
+		fallthrough
+	default:
+		backoff = initialBackoff * time.Duration(1<<retryCount)
+	}
+
+	if backoff > maxBackoff {
+		backoff = maxBackoff
+	}
+
+	return backoff
+}
+
+func (rp *RetryPolicy) ShouldRetry(retryCount int32) bool {
+	if rp == nil || rp.MaxRetries <= 0 {
+		return false
+	}
+	return retryCount < rp.MaxRetries
+}
+
 type RunSpec struct {
 	// +kubebuilder:validation:Type=string
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?/[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
@@ -40,6 +128,9 @@ type RunSpec struct {
 	// +optional
 	RuntimeParameters []Parameter      `json:"runtimeParameters,omitempty"`
 	Artifacts         []OutputArtifact `json:"artifacts,omitempty"`
+	// RetryPolicy defines the retry behavior for failed runs
+	// +optional
+	RetryPolicy *RetryPolicy `json:"retryPolicy,omitempty"`
 }
 
 // ResolveParameters validates Parameters against dependencies, erroring on unresolved required refs while
@@ -180,11 +271,31 @@ type Dependencies struct {
 	Pipeline          ObservedPipeline        `json:"pipeline,omitempty"`
 }
 
+// RetryStatus tracks the retry state of a run
+// +kubebuilder:object:generate=true
+type RetryStatus struct {
+	// RetryCount is the current number of retry attempts
+	// +optional
+	RetryCount int32 `json:"retryCount,omitempty"`
+	// LastRetryTime is the timestamp of the last retry attempt
+	// +optional
+	LastRetryTime *metav1.Time `json:"lastRetryTime,omitempty"`
+	// NextRetryTime is the calculated time for the next retry attempt
+	// +optional
+	NextRetryTime *metav1.Time `json:"nextRetryTime,omitempty"`
+	// LastFailureMessage is the error message from the last failed attempt
+	// +optional
+	LastFailureMessage string `json:"lastFailureMessage,omitempty"`
+}
+
 type RunStatus struct {
 	Status            `json:",inline"`
 	Dependencies      Dependencies    `json:"dependencies,omitempty"`
 	CompletionState   CompletionState `json:"completionState,omitempty"`
 	MarkedCompletedAt *metav1.Time    `json:"markedCompletedAt,omitempty"`
+	// RetryStatus tracks the retry state of the run
+	// +optional
+	RetryStatus *RetryStatus `json:"retryStatus,omitempty"`
 }
 
 // +kubebuilder:object:root=true

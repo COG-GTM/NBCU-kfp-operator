@@ -3,11 +3,14 @@
 package v1beta1
 
 import (
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/sky-uk/kfp-operator/apis"
 	"github.com/sky-uk/kfp-operator/apis/pipelines"
 	"github.com/sky-uk/kfp-operator/pkg/common"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 var _ = Context("Run", func() {
@@ -340,9 +343,140 @@ var _ = Context("RunSpec", func() {
 				},
 			})
 
-			Expect(err).NotTo(HaveOccurred())
+		Expect(err).NotTo(HaveOccurred())
 			Expect(namedValues).To(ConsistOf(expectedNamedValue))
 			Expect(unresolvedOptionalParameters).To(BeEmpty())
+		})
+	})
+})
+
+var _ = Context("RetryPolicy", func() {
+	Describe("GetInitialBackoff", func() {
+		Specify("returns default when nil", func() {
+			var rp *RetryPolicy
+			Expect(rp.GetInitialBackoff()).To(Equal(DefaultInitialBackoff))
+		})
+
+		Specify("returns default when InitialBackoff is nil", func() {
+			rp := &RetryPolicy{}
+			Expect(rp.GetInitialBackoff()).To(Equal(DefaultInitialBackoff))
+		})
+
+		Specify("returns configured value", func() {
+			rp := &RetryPolicy{
+				InitialBackoff: &metav1.Duration{Duration: 30 * time.Second},
+			}
+			Expect(rp.GetInitialBackoff()).To(Equal(30 * time.Second))
+		})
+	})
+
+	Describe("GetMaxBackoff", func() {
+		Specify("returns default when nil", func() {
+			var rp *RetryPolicy
+			Expect(rp.GetMaxBackoff()).To(Equal(DefaultMaxBackoff))
+		})
+
+		Specify("returns default when MaxBackoff is nil", func() {
+			rp := &RetryPolicy{}
+			Expect(rp.GetMaxBackoff()).To(Equal(DefaultMaxBackoff))
+		})
+
+		Specify("returns configured value", func() {
+			rp := &RetryPolicy{
+				MaxBackoff: &metav1.Duration{Duration: 10 * time.Minute},
+			}
+			Expect(rp.GetMaxBackoff()).To(Equal(10 * time.Minute))
+		})
+	})
+
+	Describe("GetBackoffStrategy", func() {
+		Specify("returns exponential when nil", func() {
+			var rp *RetryPolicy
+			Expect(rp.GetBackoffStrategy()).To(Equal(BackoffStrategyExponential))
+		})
+
+		Specify("returns exponential when empty", func() {
+			rp := &RetryPolicy{}
+			Expect(rp.GetBackoffStrategy()).To(Equal(BackoffStrategyExponential))
+		})
+
+		Specify("returns configured value", func() {
+			rp := &RetryPolicy{
+				BackoffStrategy: BackoffStrategyLinear,
+			}
+			Expect(rp.GetBackoffStrategy()).To(Equal(BackoffStrategyLinear))
+		})
+	})
+
+	Describe("CalculateBackoff", func() {
+		Specify("returns default when nil", func() {
+			var rp *RetryPolicy
+			Expect(rp.CalculateBackoff(0)).To(Equal(DefaultInitialBackoff))
+		})
+
+		Specify("exponential backoff doubles each retry", func() {
+			rp := &RetryPolicy{
+				InitialBackoff:  &metav1.Duration{Duration: 10 * time.Second},
+				MaxBackoff:      &metav1.Duration{Duration: 5 * time.Minute},
+				BackoffStrategy: BackoffStrategyExponential,
+			}
+			Expect(rp.CalculateBackoff(0)).To(Equal(10 * time.Second))
+			Expect(rp.CalculateBackoff(1)).To(Equal(20 * time.Second))
+			Expect(rp.CalculateBackoff(2)).To(Equal(40 * time.Second))
+			Expect(rp.CalculateBackoff(3)).To(Equal(80 * time.Second))
+		})
+
+		Specify("linear backoff increases linearly", func() {
+			rp := &RetryPolicy{
+				InitialBackoff:  &metav1.Duration{Duration: 10 * time.Second},
+				MaxBackoff:      &metav1.Duration{Duration: 5 * time.Minute},
+				BackoffStrategy: BackoffStrategyLinear,
+			}
+			Expect(rp.CalculateBackoff(0)).To(Equal(10 * time.Second))
+			Expect(rp.CalculateBackoff(1)).To(Equal(20 * time.Second))
+			Expect(rp.CalculateBackoff(2)).To(Equal(30 * time.Second))
+			Expect(rp.CalculateBackoff(3)).To(Equal(40 * time.Second))
+		})
+
+		Specify("backoff is capped at MaxBackoff", func() {
+			rp := &RetryPolicy{
+				InitialBackoff:  &metav1.Duration{Duration: 10 * time.Second},
+				MaxBackoff:      &metav1.Duration{Duration: 30 * time.Second},
+				BackoffStrategy: BackoffStrategyExponential,
+			}
+			Expect(rp.CalculateBackoff(0)).To(Equal(10 * time.Second))
+			Expect(rp.CalculateBackoff(1)).To(Equal(20 * time.Second))
+			Expect(rp.CalculateBackoff(2)).To(Equal(30 * time.Second))
+			Expect(rp.CalculateBackoff(3)).To(Equal(30 * time.Second))
+		})
+	})
+
+	Describe("ShouldRetry", func() {
+		Specify("returns false when nil", func() {
+			var rp *RetryPolicy
+			Expect(rp.ShouldRetry(0)).To(BeFalse())
+		})
+
+		Specify("returns false when MaxRetries is 0", func() {
+			rp := &RetryPolicy{MaxRetries: 0}
+			Expect(rp.ShouldRetry(0)).To(BeFalse())
+		})
+
+		Specify("returns true when retryCount is less than MaxRetries", func() {
+			rp := &RetryPolicy{MaxRetries: 3}
+			Expect(rp.ShouldRetry(0)).To(BeTrue())
+			Expect(rp.ShouldRetry(1)).To(BeTrue())
+			Expect(rp.ShouldRetry(2)).To(BeTrue())
+		})
+
+		Specify("returns false when retryCount equals MaxRetries", func() {
+			rp := &RetryPolicy{MaxRetries: 3}
+			Expect(rp.ShouldRetry(3)).To(BeFalse())
+		})
+
+		Specify("returns false when retryCount exceeds MaxRetries", func() {
+			rp := &RetryPolicy{MaxRetries: 3}
+			Expect(rp.ShouldRetry(4)).To(BeFalse())
 		})
 	})
 })

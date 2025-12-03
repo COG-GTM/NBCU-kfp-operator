@@ -69,6 +69,8 @@ func (st *StateHandler[R]) stateTransition(
 				st.WorkflowRepository.GetByLabels(ctx, workflowconstants.CommonWorkflowLabels(resource)),
 				transitionTime,
 			)
+		case apis.Retrying:
+			commands = []Command{}
 		case apis.Deleted:
 		default:
 			commands = st.onUnknown(ctx, provider, providerSvc, resource, transitionTime)
